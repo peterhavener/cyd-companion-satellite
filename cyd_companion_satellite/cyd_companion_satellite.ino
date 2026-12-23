@@ -25,7 +25,7 @@
 #include "companion-satellite.hpp"
 #include "github_roots.h"
 
-#define FW_VERSION             "1.0.0"  // semantic version, bump on each release (tag as v<FW_VERSION>)
+#define FW_VERSION             "1.0.1"  // semantic version, bump on each release (tag as v<FW_VERSION>)
 #define DEFAULT_ROTATION       1      // used until a rotation is saved in settings
 #define SERIAL_BAUD            921600
 #define SETUP_AP_SSID          "CYD-Companion-Setup"
