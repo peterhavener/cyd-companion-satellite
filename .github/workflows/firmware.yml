@@ -1,0 +1,72 @@
+name: firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  SKETCH: cyd_companion_satellite
+  FQBN: esp32:esp32:esp32
+  ESP32_CORE: "3.3.11"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install arduino-cli
+        uses: arduino/setup-arduino-cli@v2
+
+      - name: Install ESP32 core and libraries (pinned)
+        run: |
+          arduino-cli config init
+          arduino-cli core update-index
+          arduino-cli core install "esp32:esp32@${ESP32_CORE}"
+          arduino-cli lib install \
+            "Companion microSatellite@1.0.1" \
+            "ESP Async WebServer@3.12.1" \
+            "Async TCP@3.6.1" \
+            "ArduinoJson@7.4.3" \
+            "PNGdec@1.1.6" \
+            "TFT_eSPI@2.5.43" \
+            "XPT2046_Touchscreen@1.4"
+
+      - name: Install display configuration for TFT_eSPI
+        run: cp "$SKETCH/User_Setup_CYD.h" "$HOME/Arduino/libraries/TFT_eSPI/User_Setup.h"
+
+      - name: Check tag matches FW_VERSION
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          fw=$(grep -oP 'define FW_VERSION\s+"\K[^"]+' "$SKETCH/$SKETCH.ino")
+          tag="${GITHUB_REF_NAME#v}"
+          echo "FW_VERSION=$fw, tag=$tag"
+          test "$fw" = "$tag" || { echo "Tag $GITHUB_REF_NAME does not match FW_VERSION $fw"; exit 1; }
+
+      - name: Compile
+        run: arduino-cli compile --fqbn "$FQBN" --output-dir out "$SKETCH"
+
+      - name: Prepare release files
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cp "out/$SKETCH.ino.bin" "out/$SKETCH.bin"
+          fw=$(grep -oP 'define FW_VERSION\s+"\K[^"]+' "$SKETCH/$SKETCH.ino")
+          echo "$fw" > out/version.txt
+          (cd out && sha256sum "$SKETCH.bin" > SHA256SUMS)
+          cat out/SHA256SUMS
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "CYD Companion Satellite $GITHUB_REF_NAME" \
+            --generate-notes \
+            "out/$SKETCH.bin" out/version.txt out/SHA256SUMS
