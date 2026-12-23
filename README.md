@@ -1,12 +1,12 @@
 # CYD Companion Satellite
 
+An ESP32-2432S028 "Cheap Yellow Display" (2.8" 320x240 ILI9341 with XPT2046 touch) used as a
+6-key [Bitfocus Companion](https://bitfocus.io/companion) surface, laid out like a Stream Deck Mini
+(3 keys per row, 2 rows). The display can be mounted either in landscape (default) or portrait (rotated).
+
 > **About this project:** This is a personal project. It was written with AI assistance and is built for my own use.
 > I'll do my best to maintain it and fix issues as they come up, but I don't intend it to become a full-time
 > development project or app. It's provided as-is under the MIT license, so use it at your own risk.
-
-An ESP32-2432S028 "Cheap Yellow Display" (2.8" 320x240 ILI9341 with XPT2046 touch) used as a
-6-key [Bitfocus Companion](https://bitfocus.io/companion) surface, laid out like a Stream Deck Mini
-(3 keys per row, 2 rows). The display is mounted in portrait, so the grid is shown rotated.
 
 - **Network mode:** WiFi, using the [Companion Microsatellite](https://github.com/elliotmatson/companion-microsatellite)
   library. Keys are requested as PNG at 96 px, and each one is drawn as it arrives.
