@@ -50,7 +50,10 @@ jobs:
           test "$fw" = "$tag" || { echo "Tag $GITHUB_REF_NAME does not match FW_VERSION $fw"; exit 1; }
 
       - name: Compile
-        run: arduino-cli compile --fqbn "$FQBN" --output-dir out "$SKETCH"
+        run: |
+          arduino-cli compile --fqbn "$FQBN" --output-dir out \
+            --build-property "compiler.cpp.extra_flags=-DCOMPANION_SATELLITE_NO_WEB_CONFIG" \
+            "$SKETCH"
 
       - name: Prepare release files
         if: startsWith(github.ref, 'refs/tags/v')

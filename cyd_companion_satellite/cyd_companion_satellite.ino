@@ -18,7 +18,12 @@
 #include <XPT2046_Touchscreen.h>
 #include <Preferences.h>
 #include <PNGdec.h>
+#include <HTTPClient.h>
+#include <NetworkClientSecure.h>
+#include <Update.h>
+#include <mbedtls/sha256.h>
 #include "companion-satellite.hpp"
+#include "github_roots.h"
 
 #define FW_VERSION             "1.0.0"  // semantic version, bump on each release (tag as v<FW_VERSION>)
 #define DEFAULT_ROTATION       1      // used until a rotation is saved in settings
@@ -38,6 +43,8 @@
 #define LONG_PRESS_MS          800
 #define LONG_PRESS_VAR         "long_press_key"
 #define KEYPAD_Y0              44
+#define UPDATE_BASE_URL        "https://github.com/peterhavener/cyd-companion-satellite/releases/latest/download/"
+#define UPDATE_APP_NAME        "cyd_companion_satellite.bin"
 #define KEY_CORNER_RADIUS      10
 #define BUTTON_RADIUS          8
 
@@ -1102,9 +1109,287 @@ void drawSettings(const Button* b, int n) {
   tft.drawString("Settings", tft.width() / 2, 6);
   tft.setTextFont(2);
   char info[48];
-  snprintf(info, sizeof info, "IP %s", companionIp[0] ? companionIp : "(not set)");
+  snprintf(info, sizeof info, "IP %s   v%s", companionIp[0] ? companionIp : "(not set)", FW_VERSION);
   tft.drawString(info, tft.width() / 2, 34);
   for (int i = 0; i < n; i++) drawButton(b[i]);
+}
+
+// --- Firmware update: checked and installed by hand from settings, over HTTPS from GitHub Releases ---
+
+String updateError;
+
+void drawUpdateScreen(const char* title, const char* line1, const char* line2) {
+  tft.fillScreen(TFT_BLACK);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextFont(2);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(title, tft.width() / 2, 30);
+  tft.setTextColor(TFT_LIGHTGREY, TFT_BLACK);
+  tft.drawString(line1, tft.width() / 2, 80);
+  tft.drawString(line2, tft.width() / 2, 104);
+}
+
+void waitForOk() {
+  Button ok = {(screenW - buttonW) / 2, screenH - 70, buttonW, 52, "OK", TFT_DARKGREY};
+  drawButton(ok);
+  waitForButton(&ok, 1);
+}
+
+void showUpdateError(const char* what) {
+  drawUpdateScreen("Update failed", what, updateError.c_str());
+  waitForOk();
+}
+
+void drawUpdateProgress(int percent) {
+  int barW = screenW - 40;
+  tft.fillRect(20, 140, barW, 20, 0x2104);
+  tft.fillRect(20, 140, barW * percent / 100, 20, TFT_GREEN);
+  char label[8];
+  snprintf(label, sizeof label, "%d%%", percent);
+  tft.fillRect(0, 170, screenW, 20, TFT_BLACK);
+  tft.setTextDatum(TC_DATUM);
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
+  tft.drawString(label, screenW / 2, 172);
+}
+
+bool ensureWifi() {
+  if (WiFi.status() == WL_CONNECTED) return true;
+  if (!wifiSsid[0]) return false;
+  drawUpdateScreen("Update", "Connecting to WiFi...", wifiSsid);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(wifiSsid, wifiPass);
+  unsigned long start = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - start < 20000) delay(100);
+  return WiFi.status() == WL_CONNECTED;
+}
+
+// GET a small text file from GitHub, such as version.txt or SHA256SUMS.
+bool httpGetText(const char* url, String& body, size_t maxBytes) {
+  NetworkClientSecure client;
+  client.setCACert(GITHUB_ROOT_CA);
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(15000);
+  if (!http.begin(client, url)) {
+    updateError = "Bad update address";
+    return false;
+  }
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    updateError = "GitHub replied " + String(code);
+    http.end();
+    return false;
+  }
+  body = http.getString();
+  http.end();
+  if (body.length() == 0 || body.length() > maxBytes) {
+    updateError = "Unexpected reply from GitHub";
+    return false;
+  }
+  return true;
+}
+
+// Digits and dots only, such as "1.0.1".
+bool validVersion(const String& v) {
+  if (v.length() == 0 || v.length() > 16) return false;
+  for (size_t i = 0; i < v.length(); i++) {
+    char c = v[i];
+    if (!((c >= '0' && c <= '9') || c == '.')) return false;
+  }
+  return true;
+}
+
+void parseVersion(const String& s, int out[3]) {
+  out[0] = out[1] = out[2] = 0;
+  int part = 0;
+  for (size_t i = 0; i < s.length() && part < 3; i++) {
+    char c = s[i];
+    if (c >= '0' && c <= '9') out[part] = out[part] * 10 + (c - '0');
+    else if (c == '.') part++;
+    else break;
+  }
+}
+
+bool isNewerVersion(const String& remote, const char* installed) {
+  int r[3], cur[3];
+  parseVersion(remote, r);
+  parseVersion(String(installed), cur);
+  for (int i = 0; i < 3; i++) {
+    if (r[i] != cur[i]) return r[i] > cur[i];
+  }
+  return false;
+}
+
+char lowerHex(char c) {
+  return (c >= 'A' && c <= 'Z') ? c + 32 : c;
+}
+
+bool digestMatches(const uint8_t* digest, const String& expectedHex) {
+  if (expectedHex.length() != 64) return false;
+  for (int i = 0; i < 32; i++) {
+    char pair[3];
+    snprintf(pair, sizeof pair, "%02x", digest[i]);
+    if (lowerHex(expectedHex[2 * i]) != pair[0] || lowerHex(expectedHex[2 * i + 1]) != pair[1]) return false;
+  }
+  return true;
+}
+
+// Download the app image into the inactive OTA slot. The checksum is checked before the slot is
+// activated, so a corrupt or tampered download leaves the running firmware untouched.
+bool downloadAndFlash(const char* url, const String& expectedHex) {
+  NetworkClientSecure client;
+  client.setCACert(GITHUB_ROOT_CA);
+  HTTPClient http;
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.setTimeout(30000);
+  if (!http.begin(client, url)) {
+    updateError = "Bad update address";
+    return false;
+  }
+  int code = http.GET();
+  if (code != HTTP_CODE_OK) {
+    updateError = "GitHub replied " + String(code);
+    http.end();
+    return false;
+  }
+  int total = http.getSize();
+  if (total <= 0) {
+    updateError = "No file size from GitHub";
+    http.end();
+    return false;
+  }
+  if (!Update.begin(total)) {
+    updateError = Update.errorString();
+    http.end();
+    return false;
+  }
+
+  mbedtls_sha256_context sha;
+  mbedtls_sha256_init(&sha);
+  mbedtls_sha256_starts(&sha, 0);
+
+  NetworkClient *stream = http.getStreamPtr();
+  uint8_t buf[1024];
+  int done = 0, lastPercent = -1;
+  unsigned long lastData = millis();
+  bool ok = true;
+  while (done < total) {
+    if (!http.connected() && stream->available() == 0) {
+      updateError = "Download stopped early";
+      ok = false;
+      break;
+    }
+    int avail = stream->available();
+    if (avail == 0) {
+      if (millis() - lastData > 15000) {
+        updateError = "Download timed out";
+        ok = false;
+        break;
+      }
+      delay(1);
+      continue;
+    }
+    int n = stream->readBytes(buf, min((int)sizeof buf, min(avail, total - done)));
+    if (n <= 0) continue;
+    lastData = millis();
+    if (Update.write(buf, n) != (size_t)n) {
+      updateError = Update.errorString();
+      ok = false;
+      break;
+    }
+    mbedtls_sha256_update(&sha, buf, n);
+    done += n;
+    int percent = done * 100 / total;
+    if (percent != lastPercent) {
+      drawUpdateProgress(percent);
+      lastPercent = percent;
+    }
+  }
+
+  uint8_t digest[32];
+  mbedtls_sha256_finish(&sha, digest);
+  mbedtls_sha256_free(&sha);
+  http.end();
+
+  if (ok && !digestMatches(digest, expectedHex)) {
+    updateError = "Checksum does not match";
+    ok = false;
+  }
+  if (!ok) {
+    Update.abort();
+    return false;
+  }
+  if (!Update.end(true)) {
+    updateError = Update.errorString();
+    return false;
+  }
+  return true;
+}
+
+void checkForUpdate() {
+  if (!ensureWifi()) {
+    drawUpdateScreen("Update", "WiFi is not connected.", "Set WiFi in WiFi setup first.");
+    waitForOk();
+    return;
+  }
+
+  drawUpdateScreen("Update", "Checking GitHub...", "Current version " FW_VERSION);
+  String latest;
+  if (!httpGetText(UPDATE_BASE_URL "version.txt", latest, 16)) {
+    showUpdateError("Could not read version");
+    return;
+  }
+  latest.trim();
+  if (!validVersion(latest)) {
+    updateError = "Version was: " + latest;
+    showUpdateError("Unexpected version");
+    return;
+  }
+  if (!isNewerVersion(latest, FW_VERSION)) {
+    drawUpdateScreen("Update", "Already up to date.", "Version " FW_VERSION);
+    waitForOk();
+    return;
+  }
+
+  drawUpdateScreen("Update available", ("Version " + latest).c_str(), "You have " FW_VERSION);
+  Button choice[2] = {
+      {10, screenH - 70, buttonW, 52, "Install", TFT_DARKGREEN},
+      {screenW - 10 - buttonW, screenH - 70, buttonW, 52, "Cancel", TFT_DARKGREY},
+  };
+  drawButton(choice[0]);
+  drawButton(choice[1]);
+  if (waitForButton(choice, 2) == 1) return;
+
+  drawUpdateScreen("Update", "Reading checksum...", latest.c_str());
+  String sums;
+  if (!httpGetText(UPDATE_BASE_URL "SHA256SUMS", sums, 512)) {
+    showUpdateError("Could not read checksum");
+    return;
+  }
+  String expected;
+  int lineStart = 0;
+  while (lineStart < (int)sums.length()) {
+    int lineEnd = sums.indexOf('\n', lineStart);
+    if (lineEnd < 0) lineEnd = sums.length();
+    String line = sums.substring(lineStart, lineEnd);
+    line.trim();
+    if (line.endsWith(UPDATE_APP_NAME) && line.length() >= 64) expected = line.substring(0, 64);
+    lineStart = lineEnd + 1;
+  }
+  if (expected.length() != 64) {
+    updateError = "No checksum for the app";
+    showUpdateError("Bad checksum file");
+    return;
+  }
+
+  drawUpdateScreen("Update", "Downloading...", ("Version " + latest).c_str());
+  drawUpdateProgress(0);
+  if (downloadAndFlash(UPDATE_BASE_URL UPDATE_APP_NAME, expected)) {
+    drawUpdateScreen("Update installed", "Restarting...", ("Version " + latest).c_str());
+    delay(1500);
+    ESP.restart();
+  }
+  showUpdateError("Update not installed");
 }
 
 void settingsMenu() {
@@ -1113,18 +1398,21 @@ void settingsMenu() {
   while (true) {
     snprintf(linkLabel, sizeof linkLabel, "Link: %s", linkMode == LINK_NET ? "Network" : "USB");
     snprintf(rotLabel, sizeof rotLabel, "Rotate: %d", screenRotation);
-    const int row1 = 60, row2 = row1 + buttonH + 8, row3 = row2 + buttonH + 8;
+    const int top = 56, gap = 6;
+    const int rowH = (screenH - top - 6 - 3 * gap) / 4;
+    const int row1 = top, row2 = row1 + rowH + gap, row3 = row2 + rowH + gap, row4 = row3 + rowH + gap;
     const int col1 = 10, col2 = screenW - 10 - buttonW;
-    Button b[6] = {
-        {col1, row1, buttonW, buttonH, "Calibrate", 0x2104},
-        {col2, row1, buttonW, buttonH, "WiFi setup", 0x2104},
-        {col1, row2, buttonW, buttonH, "Companion IP", 0x2104},
-        {col2, row2, buttonW, buttonH, linkLabel, 0x2104},
-        {col1, row3, buttonW, buttonH, rotLabel, 0x2104},
-        {col2, row3, buttonW, buttonH, "Start", TFT_DARKGREEN},
+    Button b[7] = {
+        {col1, row1, buttonW, rowH, "Calibrate", 0x2104},
+        {col2, row1, buttonW, rowH, "WiFi setup", 0x2104},
+        {col1, row2, buttonW, rowH, "Companion IP", 0x2104},
+        {col2, row2, buttonW, rowH, linkLabel, 0x2104},
+        {col1, row3, buttonW, rowH, rotLabel, 0x2104},
+        {col2, row3, buttonW, rowH, "Check update", 0x2104},
+        {col1, row4, screenW - 20, rowH, "Start", TFT_DARKGREEN},
     };
-    drawSettings(b, 6);
-    switch (waitForButton(b, 6)) {
+    drawSettings(b, 7);
+    switch (waitForButton(b, 7)) {
       case 0:
         runCalibration();
         break;
@@ -1145,6 +1433,9 @@ void settingsMenu() {
         runCalibration();
         break;
       case 5:
+        checkForUpdate();
+        break;
+      case 6:
         return;
     }
   }
