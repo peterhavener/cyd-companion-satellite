@@ -82,8 +82,8 @@ Hold the screen for 1.5 seconds during the boot splash (3-second window):
 | WiFi setup | start the hotspot to change WiFi network or password |
 | Companion IP | change the Companion IP on the touchscreen keypad |
 | Link: Network / USB | switch transport (the device restarts to apply it) |
-| Rotate | cycle the screen rotation (0-3) and recalibrate |
-| Check update | look for a newer firmware on GitHub and install it (needs WiFi) |
+| Rotate | cycle the screen rotation (0-3), after confirming, and recalibrate |
+| Check for Update | look for a newer firmware on GitHub and install it (needs WiFi) |
 | Start | leave settings and connect |
 
 The settings screen shows the running firmware version (`v1.0.0` and so on) under the IP address.
@@ -92,7 +92,7 @@ The settings screen shows the running firmware version (`v1.0.0` and so on) unde
 
 Updates are checked and installed by hand from the settings menu. Nothing updates in the background.
 
-1. Tap **Check update**. The device connects to WiFi, then reads `version.txt` from the latest GitHub release.
+1. Tap **Check for Update**. The device connects to WiFi, then reads `version.txt` from the latest GitHub release.
 2. If a newer version is there, tap **Install**. The device downloads the app image into the inactive
    firmware slot, showing progress on screen.
 3. The SHA-256 checksum from the release is checked before the new image is activated. If the download is

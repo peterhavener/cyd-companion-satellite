@@ -902,6 +902,7 @@ void drawButton(const Button& b) {
   tft.setTextDatum(MC_DATUM);
   tft.setTextColor(TFT_WHITE, b.bg);
   tft.setTextFont(strlen(b.label) > 1 ? 2 : 4);
+  if (strlen(b.label) > 1 && tft.textWidth(b.label) > b.w - 6) tft.setTextFont(1);
   tft.drawString(b.label, b.x + b.w / 2, b.y + b.h / 2);
 }
 
@@ -1143,6 +1144,18 @@ void waitForOk() {
   waitForButton(&ok, 1);
 }
 
+// Two-button question. Returns true if the left (yes) button is tapped.
+bool confirmChoice(const char* title, const char* line1, const char* line2, const char* yes, const char* no) {
+  drawUpdateScreen(title, line1, line2);
+  Button choice[2] = {
+      {10, screenH - 70, buttonW, 52, yes, TFT_DARKGREEN},
+      {screenW - 10 - buttonW, screenH - 70, buttonW, 52, no, TFT_DARKGREY},
+  };
+  drawButton(choice[0]);
+  drawButton(choice[1]);
+  return waitForButton(choice, 2) == 0;
+}
+
 void showUpdateError(const char* what) {
   drawUpdateScreen("Update failed", what, updateError.c_str());
   waitForOk();
@@ -1359,14 +1372,7 @@ void checkForUpdate() {
     return;
   }
 
-  drawUpdateScreen("Update available", ("Version " + latest).c_str(), "You have " FW_VERSION);
-  Button choice[2] = {
-      {10, screenH - 70, buttonW, 52, "Install", TFT_DARKGREEN},
-      {screenW - 10 - buttonW, screenH - 70, buttonW, 52, "Cancel", TFT_DARKGREY},
-  };
-  drawButton(choice[0]);
-  drawButton(choice[1]);
-  if (waitForButton(choice, 2) == 1) return;
+  if (!confirmChoice("Update available", ("Version " + latest).c_str(), "You have " FW_VERSION, "Install", "Cancel")) return;
 
   drawUpdateScreen("Update", "Reading checksum...", latest.c_str());
   String sums;
@@ -1417,7 +1423,7 @@ void settingsMenu() {
         {col1, row2, buttonW, rowH, "Companion IP", 0x2104},
         {col2, row2, buttonW, rowH, linkLabel, 0x2104},
         {col1, row3, buttonW, rowH, rotLabel, 0x2104},
-        {col2, row3, buttonW, rowH, "Check update", 0x2104},
+        {col2, row3, buttonW, rowH, "Check for Update", 0x2104},
         {col1, row4, screenW - 20, rowH, "Start", TFT_DARKGREEN},
     };
     drawSettings(b, 7);
@@ -1435,12 +1441,17 @@ void settingsMenu() {
         linkMode = (linkMode == LINK_NET) ? LINK_USB : LINK_NET;
         saveConfig();
         break;
-      case 4:
-        screenRotation = (screenRotation + 1) & 3;
-        applyRotation();
-        saveConfig();
-        runCalibration();
+      case 4: {
+        uint8_t next = (screenRotation + 1) & 3;
+        String question = "Rotation " + String(next);
+        if (confirmChoice("Rotate display?", question.c_str(), "Touch calibration runs again.", "Rotate", "Cancel")) {
+          screenRotation = next;
+          applyRotation();
+          saveConfig();
+          runCalibration();
+        }
         break;
+      }
       case 5:
         checkForUpdate();
         break;
