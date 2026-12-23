@@ -1,0 +1,26 @@
+# Build output (arduino-cli, Arduino IDE, PlatformIO)
+build/
+.build/
+.arduino-build/
+*.bin
+*.elf
+*.map
+*.o
+*.a
+
+# Local settings and secrets
+secrets.h
+*.local.h
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Editors and OS files
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
