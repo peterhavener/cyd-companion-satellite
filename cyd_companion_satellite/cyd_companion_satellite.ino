@@ -1176,7 +1176,7 @@ void drawUpdateProgress(int percent) {
 bool ensureWifi() {
   if (WiFi.status() == WL_CONNECTED) return true;
   if (!wifiSsid[0]) return false;
-  drawUpdateScreen("Update", "Connecting to WiFi...", wifiSsid);
+  drawUpdateScreen("", "Connecting to WiFi...", wifiSsid);
   WiFi.mode(WIFI_STA);
   WiFi.begin(wifiSsid, wifiPass);
   unsigned long start = millis();
