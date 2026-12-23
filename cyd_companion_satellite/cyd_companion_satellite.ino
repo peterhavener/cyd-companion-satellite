@@ -711,9 +711,11 @@ void applyLink() {
       setStatus("Hold screen: WiFi setup");
       return;
     }
-    WiFi.mode(WIFI_STA);
-    WiFi.setSleep(false);
-    WiFi.begin(wifiSsid, wifiPass);
+    if (WiFi.status() != WL_CONNECTED) {
+      WiFi.mode(WIFI_STA);
+      WiFi.setSleep(false);
+      WiFi.begin(wifiSsid, wifiPass);
+    }
     setLinkStatus(companionIp[0] ? companionIp : "No IP", "Connecting");
   } else {
     WiFi.disconnect(true);
@@ -1109,7 +1111,13 @@ void drawSettings(const Button* b, int n) {
   tft.drawString("Settings", tft.width() / 2, 6);
   tft.setTextFont(2);
   char info[48];
-  snprintf(info, sizeof info, "IP %s   v%s", companionIp[0] ? companionIp : "(not set)", FW_VERSION);
+  if (linkMode != LINK_NET) {
+    snprintf(info, sizeof info, "USB   v%s", FW_VERSION);
+  } else if (WiFi.status() == WL_CONNECTED) {
+    snprintf(info, sizeof info, "ESP IP %s   v%s", WiFi.localIP().toString().c_str(), FW_VERSION);
+  } else {
+    snprintf(info, sizeof info, "ESP not on WiFi   v%s", FW_VERSION);
+  }
   tft.drawString(info, tft.width() / 2, 34);
   for (int i = 0; i < n; i++) drawButton(b[i]);
 }
@@ -1395,6 +1403,7 @@ void checkForUpdate() {
 void settingsMenu() {
   char linkLabel[16];
   char rotLabel[16];
+  if (linkMode == LINK_NET) ensureWifi();
   while (true) {
     snprintf(linkLabel, sizeof linkLabel, "Link: %s", linkMode == LINK_NET ? "Network" : "USB");
     snprintf(rotLabel, sizeof rotLabel, "Rotate: %d", screenRotation);
